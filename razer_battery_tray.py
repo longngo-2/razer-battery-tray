@@ -1,0 +1,462 @@
+"""Razer DeathAdder V3 Pro - hien % pin tren khay he thong (system tray) Windows.
+
+Doc pin bang lenh HID cua Razer (giao thuc do openrazer giai ma):
+  goi feature report 90 byte, class 0x07, id 0x80 = muc pin (0-255), id 0x84 = dang sac.
+"""
+
+import ctypes
+import os
+import sys
+import threading
+import time
+import winreg
+
+import hid
+import pystray
+from PIL import Image, ImageDraw, ImageFont
+
+from taskbar_widget import TaskbarWidget
+
+APP_NAME = "RazerBatteryTray"
+RAZER_VID = 0x1532
+# DeathAdder V3 Pro: 0x00B6 cam day, 0x00B7 dongle HyperSpeed.
+# 0x00C2 / 0x00C3 la ban sau (theo openrazer) - thu them, khong khop thi bo qua.
+KNOWN_PIDS = [0x00B7, 0x00B6, 0x00C3, 0x00C2]
+TRANSACTION_ID = 0x1F
+
+POLL_SECONDS = 60
+LOW_THRESHOLDS = (20, 10)  # canh bao khi pin xuong duoi cac muc nay
+
+STATUS_SUCCESS = 0x02
+STATUS_BUSY = 0x01
+
+
+# ---------------------------------------------------------------- HID protocol
+def _build_report(cmd_class: int, cmd_id: int, data_size: int) -> bytes:
+    r = bytearray(90)
+    r[1] = TRANSACTION_ID
+    r[5] = data_size
+    r[6] = cmd_class
+    r[7] = cmd_id
+    crc = 0
+    for b in r[2:88]:
+        crc ^= b
+    r[88] = crc
+    return bytes([0x00]) + bytes(r)  # report id 0
+
+
+def _query(dev, cmd_class: int, cmd_id: int) -> bytes | None:
+    """Gui lenh va tra ve 90 byte response, hoac None neu chuot khong tra loi."""
+    dev.send_feature_report(_build_report(cmd_class, cmd_id, 0x02))
+    for _ in range(10):
+        time.sleep(0.05)
+        resp = bytes(dev.get_feature_report(0x00, 91))
+        if len(resp) == 91:  # bo byte report id
+            resp = resp[1:]
+        if len(resp) < 10:
+            return None
+        status = resp[0]
+        if status == STATUS_BUSY:
+            continue
+        if status != STATUS_SUCCESS or resp[6] != cmd_class or resp[7] != cmd_id:
+            return None
+        return resp
+    return None
+
+
+def _candidate_paths():
+    devices = hid.enumerate(RAZER_VID)
+    order = {pid: i for i, pid in enumerate(KNOWN_PIDS)}
+    picked = [
+        d for d in devices
+        if d["product_id"] in order and d["interface_number"] == 0
+        and d["usage_page"] == 0x01 and d["usage"] == 0x02
+    ]
+    picked.sort(key=lambda d: order[d["product_id"]])
+    return [(d["product_id"], d["path"]) for d in picked]
+
+
+def read_battery():
+    """Tra ve (phan_tram, dang_sac, pid) hoac None neu khong doc duoc
+    (chua cam dongle, chuot dang ngu, ...)."""
+    for pid, path in _candidate_paths():
+        dev = hid.device()
+        try:
+            dev.open_path(path)
+            bat = _query(dev, 0x07, 0x80)
+            if bat is None:
+                continue
+            level = round(bat[9] * 100 / 255)
+            chg = _query(dev, 0x07, 0x84)
+            charging = bool(chg and chg[9])
+            if level == 0 and not charging:
+                continue  # chuot vua ngu thuong tra 0 - coi nhu khong doc duoc
+            return level, charging, pid
+        except OSError:
+            continue
+        finally:
+            try:
+                dev.close()
+            except Exception:
+                pass
+    return None
+
+
+# ---------------------------------------------------------------- Nintendo Switch Pro Controller
+NINTENDO_VID, PRO_PID = 0x057E, 0x2009
+
+
+def _pad_battery_byte(dev):
+    """Byte pin cua Pro Controller. Doc thu dong truoc (bao cao 0x30/0x21 deu co byte nay);
+    neu tay cam dang o che do don gian (0x3F) thi gui lenh chi-doc 'hoi thong tin' (0x02)."""
+    def listen(seconds, accept):
+        end = time.time() + seconds
+        while time.time() < end:
+            d = dev.read(64)
+            if d and d[0] in accept and len(d) > 2:
+                return d[2]
+            time.sleep(0.005)
+        return None
+
+    b = listen(0.8, (0x30, 0x21, 0x31, 0x32, 0x33))
+    if b is not None:
+        return b
+    neutral_rumble = bytes([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40])
+    pkt = (bytes([0x01, 0x00]) + neutral_rumble + bytes([0x02])).ljust(49, b"\x00")
+    dev.write(pkt)
+    return listen(1.5, (0x21,))
+
+
+def read_gamepad():
+    """None = khong co tay cam. Nguoc lai {'pct': 0/25/50/75/100 hoac None, 'charging': bool}.
+    Pro Controller chi bao 4 muc pin nen % la uoc luong (4=day, 3, 2, 1, 0=het)."""
+    devs = hid.enumerate(NINTENDO_VID, PRO_PID)
+    if not devs:
+        return None
+    for d in devs:
+        dev = hid.device()
+        try:
+            dev.open_path(d["path"])
+            dev.set_nonblocking(True)
+            b = _pad_battery_byte(dev)
+        except OSError:
+            continue
+        finally:
+            try:
+                dev.close()
+            except Exception:
+                pass
+        if b is not None:
+            return {"pct": min((b >> 5) & 0x7, 4) * 25, "charging": bool(b & 0x10)}
+    return {"pct": None, "charging": False}
+
+
+def detect_keyboard():
+    """Nhan dien ban phim ZUOYA GMK87-L: 'day' (cam cap), 'dongle' (nhan 2.4G) hoac None.
+    Luu y: dongle luon hien dien du ban phim co dang bat hay khong."""
+    found = {}
+    for d in hid.enumerate():
+        key = (d["vendor_id"], d["product_id"])
+        if key == (0x28E9, 0x3050):
+            found["day"] = d.get("product_string") or "GMK87-L"
+        elif key == (0x056D, 0xC077):
+            found.setdefault("dongle", d.get("product_string") or "Wireless Receiver")
+    return found
+
+
+# ---------------------------------------------------------------- icon drawing
+_FONT_CANDIDATES = ["seguisb.ttf", "arialbd.ttf", "segoeui.ttf", "arial.ttf"]
+
+
+def _font(size):
+    for name in _FONT_CANDIDATES:
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
+
+def _taskbar_is_dark():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "SystemUsesLightTheme")[0] == 0
+    except OSError:
+        return True
+
+
+def display_color(level, charging):
+    col, _ = _color(level, charging)
+    if level is None:
+        col = (200, 200, 200) if _taskbar_is_dark() else (90, 90, 90)
+    return col
+
+
+def _color(level, charging):
+    """Mau sang, doc duoc tren ca taskbar toi lan sang (nen trong suot)."""
+    if level is None:
+        return (150, 150, 150), (255, 255, 255)
+    if charging:
+        return (66, 165, 245), (255, 255, 255)
+    if level <= 20:
+        return (239, 83, 80), (255, 255, 255)
+    if level <= 50:
+        return (255, 193, 7), (20, 20, 20)
+    return (40, 180, 80), (255, 255, 255)
+
+
+def _draw_mouse_glyph(d, cx, top, h, color):
+    """Ve hinh con chuot (than bo tron + duong chia 2 phim + banh xe cuon)."""
+    w = int(h * 0.52)
+    x0, x1 = cx - w // 2, cx + w // 2
+    stroke = max(3, h // 10)
+    d.rounded_rectangle((x0, top, x1, top + h), radius=w // 2, outline=color, width=stroke)
+    split = top + int(h * 0.42)
+    d.line((x0 + 1, split, x1 - 1, split), fill=color, width=max(2, stroke - 1))
+    d.line((cx, top + 1, cx, split), fill=color, width=max(2, stroke - 1))
+
+
+def make_icon(level, charging, stale=False):
+    """Nen trong suot: hinh con chuot ben trai, so % ben canh (ben phai)."""
+    size = 64
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    col, _ = _color(level, charging)
+    if level is None:
+        col = (200, 200, 200) if _taskbar_is_dark() else (90, 90, 90)
+    alpha = 150 if stale else 255
+    fill = col + (alpha,)
+
+    glyph_h = 40
+    glyph_w = int(glyph_h * 0.52)
+    gx = 1 + glyph_w // 2
+    _draw_mouse_glyph(d, gx, (size - glyph_h) // 2, glyph_h, fill)
+
+    text = "--" if level is None else str(level)
+    x0 = 1 + glyph_w + 2
+    box_w, box_h = size - x0, 50
+    fs = 60
+    while fs > 10:
+        f = _font(fs)
+        l, t, r, b = d.textbbox((0, 0), text, font=f)
+        if r - l <= box_w and b - t <= box_h:
+            break
+        fs -= 2
+    l, t, r, b = d.textbbox((0, 0), text, font=f)
+    x = x0 + (box_w - (r - l)) / 2 - l
+    y = (size - (b - t)) / 2 - t
+    d.text((x, y), text, font=f, fill=fill)
+    return img
+
+
+# ---------------------------------------------------------------- autostart
+_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def _launch_command():
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    return f'"{pyw}" "{os.path.abspath(__file__)}"'
+
+
+def autostart_enabled():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as k:
+            winreg.QueryValueEx(k, APP_NAME)
+            return True
+    except OSError:
+        return False
+
+
+def set_autostart(enable):
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if enable:
+            winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, _launch_command())
+        else:
+            try:
+                winreg.DeleteValue(k, APP_NAME)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------- app
+class App:
+    def __init__(self):
+        self.level = None
+        self.charging = False
+        self.pid = None
+        self.keyboard = {}
+        self.pad = None  # None = khong co tay cam
+        self.pad_warned = False
+        self.last_ok = None  # thoi diem doc thanh cong gan nhat
+        self.stale = False
+        self.warned = set()
+        self.wake = threading.Event()
+        self.stop = threading.Event()
+        self.widget = TaskbarWidget(menu_cb=self.menu_items, command_cb=self.on_command,
+                                    click_cb=self.wake.set)
+        # Icon khay chi de phat thong bao (balloon) khi pin yeu; luon an, chi hien thoang qua luc bao.
+        self.icon = pystray.Icon(APP_NAME, make_icon(None, False), "Razer DeathAdder V3 Pro")
+
+    # ---- menu chuot phai tren widget
+    CMD_REFRESH, CMD_AUTOSTART, CMD_QUIT = 1, 2, 3
+
+    def menu_items(self):
+        from taskbar_widget import MF_GRAYED, MF_CHECKED, MF_SEPARATOR
+        return [
+            (10, self.status_text(), MF_GRAYED),
+            (12, self.pad_text(), MF_GRAYED),
+            (11, self.keyboard_text(), MF_GRAYED),
+            (0, None, MF_SEPARATOR),
+            (self.CMD_REFRESH, "Cập nhật ngay", 0),
+            (self.CMD_AUTOSTART, "Khởi động cùng Windows", MF_CHECKED if autostart_enabled() else 0),
+            (0, None, MF_SEPARATOR),
+            (self.CMD_QUIT, "Thoát", 0),
+        ]
+
+    def on_command(self, cmd):
+        if cmd == self.CMD_REFRESH:
+            self.wake.set()
+        elif cmd == self.CMD_AUTOSTART:
+            set_autostart(not autostart_enabled())
+        elif cmd == self.CMD_QUIT:
+            self.quit()
+
+    def status_text(self):
+        if self.level is None:
+            return "Chuột: không tìm thấy (dongle/chuột đang ngủ?)"
+        s = f"Chuột: {self.level}%"
+        if self.charging:
+            s += " - đang sạc"
+        if self.stale:
+            s += f" (lần cuối {time.strftime('%H:%M', time.localtime(self.last_ok))})"
+        return s
+
+    def pad_text(self):
+        if not self.pad:
+            return "Tay cầm: không thấy"
+        if self.pad["pct"] is None:
+            return "Tay cầm Pro Controller: chưa đọc được pin"
+        s = f"Tay cầm Pro Controller: ~{self.pad['pct']}% (ước lượng theo 4 mức)"
+        if self.pad["charging"]:
+            s += " - đang sạc"
+        return s
+
+    def keyboard_text(self):
+        kb = self.keyboard or {}
+        if "day" in kb:
+            where = "cắm dây"
+        elif "dongle" in kb:
+            where = "qua dongle 2.4G"
+        else:
+            return "Bàn phím: không thấy"
+        return f"Bàn phím GMK87-L ({where}): chưa đọc được pin"
+
+    def quit(self):
+        self.stop.set()
+        self.wake.set()
+        self.widget.close()
+        try:
+            self.icon.stop()
+        except Exception:
+            pass
+
+    def notify(self, message):
+        """Hien icon khay thoang qua de phat thong bao, roi an lai."""
+        try:
+            self.icon.visible = True
+            self.icon.notify(message, "Razer DeathAdder V3 Pro")
+            threading.Timer(12, lambda: setattr(self.icon, "visible", False)).start()
+        except Exception:
+            pass
+
+    def refresh(self):
+        result = None
+        try:
+            result = read_battery()
+        except Exception:
+            result = None
+
+        if result:
+            self.level, self.charging, self.pid = result
+            self.last_ok = time.time()
+            self.stale = False
+        else:
+            self.stale = self.level is not None
+
+        try:
+            self.keyboard = detect_keyboard()
+        except Exception:
+            self.keyboard = {}
+
+        try:
+            self.pad = read_gamepad()
+        except Exception:
+            self.pad = None
+
+        segments = [(
+            "mouse",
+            "--" if self.level is None else f"{self.level}%",
+            display_color(self.level, self.charging),
+            150 if self.stale else 255,
+            self.level,
+        )]
+        if self.pad:  # chi hien khi tay cam dang ket noi
+            p = self.pad["pct"]
+            segments.append((
+                "pad",
+                "--" if p is None else f"{p}%",
+                display_color(p, self.pad["charging"]),
+                255,
+                p,
+            ))
+        self.widget.update(segments)
+        self.check_pad_low()
+        if result:
+            self.check_low()
+
+    def check_pad_low(self):
+        p = self.pad
+        if not p or p["pct"] is None or p["charging"] or p["pct"] > 25:
+            if not p or (p["pct"] or 0) > 25 or p["charging"]:
+                self.pad_warned = False
+            return
+        if not self.pad_warned:
+            self.pad_warned = True
+            self.notify("Pin tay cầm sắp hết (mức thấp). Cắm sạc nhé!")
+
+    def check_low(self):
+        if self.charging:
+            self.warned.clear()
+            return
+        for th in LOW_THRESHOLDS:
+            if self.level <= th and th not in self.warned:
+                self.warned.update(t for t in LOW_THRESHOLDS if t >= th)
+                self.notify(f"Pin chuột còn {self.level}%. Cắm sạc nhé!")
+                break
+        # pin tang lai (vua sac xong) thi cho phep canh bao lai
+        self.warned = {t for t in self.warned if self.level <= t + 5}
+
+    def run(self):
+        self.widget.start()
+        self.icon.run_detached(setup=lambda icon: None)  # icon khay giu o trang thai an
+        while not self.stop.is_set():
+            self.refresh()
+            self.wake.wait(POLL_SECONDS)
+            self.wake.clear()
+
+
+def _single_instance():
+    ctypes.windll.kernel32.CreateMutexW(None, False, "Global\\" + APP_NAME + "_mutex")
+    return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+
+
+if __name__ == "__main__":
+    if "--once" in sys.argv:
+        print(read_battery())
+        sys.exit(0)
+    if not _single_instance():
+        sys.exit(0)
+    App().run()
