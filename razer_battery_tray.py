@@ -20,7 +20,7 @@ from logitech_hidpp import read_logitech_mice
 from taskbar_widget import TaskbarWidget
 
 APP_NAME = "RazerBatteryTray"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 APP_TITLE = "Pin chuột"
 INSTALL_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Programs", APP_NAME)
 DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
@@ -33,6 +33,18 @@ TRANSACTION_ID = 0x1F
 POLL_SECONDS = 60
 LOW_THRESHOLDS = (20, 10)  # canh bao khi pin xuong duoi cac muc nay
 LOGI_KEEP_SECONDS = 600    # chuot Logitech dang ngu: giu so cu (mo) toi da 10 phut roi an
+
+# Chuot Logitech co anh that: chuoi nhan dien trong ten chuot bao ve (viet hoa) -> kind cua widget.
+# Dong khong co trong bang dung hinh ve chung 'lmouse'.
+LOGI_PHOTOS = [("G703", "g703")]
+
+
+def logi_glyph(name):
+    up = (name or "").upper()
+    for key, kind in LOGI_PHOTOS:
+        if key in up:
+            return kind
+    return "lmouse"
 
 STATUS_SUCCESS = 0x02
 STATUS_BUSY = 0x01
@@ -460,7 +472,7 @@ class App:
         for m in self.logi.values():
             p = m["pct"]
             segments.append((
-                "lmouse",
+                logi_glyph(m["name"]),
                 "--" if p is None else f"{p}%",
                 display_color(p, m["charging"]),
                 150 if now - m["seen"] > POLL_SECONDS * 1.5 else 255,

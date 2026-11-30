@@ -16,8 +16,8 @@ Thiết bị hỗ trợ: Razer DeathAdder V3 Pro (dongle hoặc dây), chuột L
 ## Tính năng
 
 - Đọc pin chuột trực tiếp qua giao thức HID của Razer (dongle HyperSpeed `1532:00B7` hoặc cắm dây `1532:00B6`), mỗi 60 giây.
-- Icon là ảnh thật DA V3 Pro, phần dưới tô màu theo % pin: xanh lá > 50%, vàng 21–50%, đỏ ≤ 20%, xanh dương khi đang sạc.
-- Chuột Logitech (qua receiver Unifying / Bolt / Lightspeed, cắm dây hoặc Bluetooth) đọc qua HID++ 2.0, mỗi chuột một ô với hình chuột chung:
+- Icon là ảnh thật của chuột (DA V3 Pro, Logitech G703 LIGHTSPEED), phần dưới tô màu theo % pin: xanh lá > 50%, vàng 21–50%, đỏ ≤ 20%, xanh dương khi đang sạc.
+- Chuột Logitech (qua receiver Unifying / Bolt / Lightspeed, cắm dây hoặc Bluetooth) đọc qua HID++ 2.0, mỗi chuột một ô (G703 dùng ảnh thật, dòng khác dùng hình chuột chung; thêm dòng mới ở `LOGI_PHOTOS` trong `razer_battery_tray.py`):
   - feature `0x1004 UNIFIED_BATTERY` hoặc `0x1000 BATTERY_STATUS`: % do chuột báo;
   - feature `0x1001 BATTERY_VOLTAGE` (nhiều chuột gaming Lightspeed): quy điện áp ra % theo đường xả Li-ion, menu ghi "(ước lượng)".
   - Chuột đang ngủ giữ số cũ (mờ) tối đa 10 phút. Bàn phím/tai nghe Logitech được bỏ qua.
@@ -42,7 +42,7 @@ python razer_battery_tray.py --once   # in pin Razer (phần trăm, đang sạc,
 ## Đóng gói thành .exe
 
 ```bash
-pyinstaller --onefile --noconsole --name RazerBatteryTray --icon app.ico --version-file version_info.txt --hidden-import pystray._win32 --hidden-import da_v3_asset --hidden-import logitech_hidpp razer_battery_tray.py
+pyinstaller --onefile --noconsole --name RazerBatteryTray --icon app.ico --version-file version_info.txt --hidden-import pystray._win32 --hidden-import da_v3_asset --hidden-import g703_asset --hidden-import logitech_hidpp razer_battery_tray.py
 ```
 
 File ra ở `dist/RazerBatteryTray.exe`. Bản đang dùng được cài ở `%LOCALAPPDATA%\Programs\RazerBatteryTray\` và bật cùng Windows qua `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
@@ -55,8 +55,9 @@ File ra ở `dist/RazerBatteryTray.exe`. Bản đang dùng được cài ở `%L
 | `taskbar_widget.py` | Cửa sổ layered Win32 vẽ widget, định vị theo taskbar / thanh Seelen UI / thanh Azr, kéo thả, menu chuột phải |
 | `logitech_hidpp.py` | Đọc pin chuột Logitech qua HID++ 2.0 (`python logitech_hidpp.py` in danh sách chuột tìm thấy) |
 | `da_v3_asset.py` | Ảnh DA V3 Pro đã tách nền (PNG base64) |
+| `g703_asset.py` | Ảnh Logitech G703 LIGHTSPEED nền trong suốt (PNG base64) |
 | `app.ico` | Icon của file .exe |
 
 ## Lưu ý bản quyền
 
-`da_v3_asset.py` chứa ảnh sản phẩm lấy từ razer.com, thuộc bản quyền của Razer Inc. Repo này để **private** và chỉ dùng cá nhân; không công khai hay phân phối lại ảnh này.
+`da_v3_asset.py` chứa ảnh sản phẩm lấy từ razer.com (bản quyền Razer Inc.), `g703_asset.py` chứa ảnh lấy từ logitechg.com (bản quyền Logitech). Repo này để **private** và chỉ dùng cá nhân; không công khai hay phân phối rộng các ảnh này.

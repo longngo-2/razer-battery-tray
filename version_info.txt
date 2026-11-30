@@ -2,8 +2,8 @@
 # Doi APP_VERSION trong razer_battery_tray.py thi doi ca filevers/prodvers va 2 chuoi version o duoi.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 0, 0),
-    prodvers=(1, 0, 0, 0),
+    filevers=(1, 0, 1, 0),
+    prodvers=(1, 0, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,11 +16,11 @@ VSVersionInfo(
       StringTable('042a04b0', [
         StringStruct('CompanyName', 'longngo-2'),
         StringStruct('FileDescription', 'Mouse battery widget for the Windows taskbar'),
-        StringStruct('FileVersion', '1.0.0'),
+        StringStruct('FileVersion', '1.0.1'),
         StringStruct('InternalName', 'RazerBatteryTray'),
         StringStruct('OriginalFilename', 'RazerBatteryTray.exe'),
         StringStruct('ProductName', 'Razer Battery Tray'),
-        StringStruct('ProductVersion', '1.0.0')
+        StringStruct('ProductVersion', '1.0.1')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [0x042a, 1200])])

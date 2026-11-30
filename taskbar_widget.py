@@ -184,18 +184,21 @@ PAD_W = 1.20     # chieu rong tay cam / chieu cao o
 LMOUSE_W = 0.70  # chieu rong chuot Logitech (hinh ve chung) / chieu cao
 
 
-_DA_PHOTO = None
+_PHOTOS = {}
 
 
-def _da_photo():
-    """Anh that DeathAdder V3 Pro (den), nhin tu tren, nen trong suot. Nap 1 lan."""
-    global _DA_PHOTO
-    if _DA_PHOTO is None:
+def _photo(kind):
+    """Anh that cua chuot, nhin tu tren, nen trong suot. Nap 1 lan.
+    kind 'mouse' = Razer DeathAdder V3 Pro, 'g703' = Logitech G703 LIGHTSPEED."""
+    if kind not in _PHOTOS:
         import base64
         import io
-        from da_v3_asset import PNG_B64
-        _DA_PHOTO = Image.open(io.BytesIO(base64.b64decode("".join(PNG_B64)))).convert("RGBA")
-    return _DA_PHOTO
+        if kind == "g703":
+            from g703_asset import PNG_B64
+        else:
+            from da_v3_asset import PNG_B64
+        _PHOTOS[kind] = Image.open(io.BytesIO(base64.b64decode("".join(PNG_B64)))).convert("RGBA")
+    return _PHOTOS[kind]
 
 
 def _paint(img, mask, color, alpha, at):
@@ -236,8 +239,8 @@ def _draw_glyph(img, d, kind, x0, y0, cell, ink, color, alpha, level):
         d.line((cx, y0 + stroke // 2, cx, y0 + int(cell * 0.32)), fill=ink_a,
                width=max(2, round(stroke * 0.65)))
         return w
-    # mac dinh: anh that DeathAdder V3 Pro (dau o tren)
-    src = _da_photo()
+    # con lai: anh that cua chuot ('mouse' = DA V3 Pro, 'g703' = G703), dau o tren
+    src = _photo(kind)
     w = max(1, round(cell * src.width / src.height))
     photo = src.resize((w, cell), Image.LANCZOS)
     shape = photo.getchannel("A")
@@ -266,7 +269,7 @@ def _draw_glyph(img, d, kind, x0, y0, cell, ink, color, alpha, level):
 
 def render(segments, scale=1.0, ink=None, cell_px=None, shadow=False):
     """Ve widget thanh anh RGBA nen trong suot. segments = [(kind, text, color, alpha[, level]), ...]
-    kind: 'mouse' (anh DA V3 Pro) | 'lmouse' (chuot Logitech) | 'pad'. Moi segment = [hinh thiet bi co ruot theo muc pin][so%]. Ve 4x roi thu nho."""
+    kind: 'mouse' (anh DA V3 Pro) | 'g703' (anh G703) | 'lmouse' (chuot Logitech khac) | 'pad'. Moi segment = [hinh thiet bi co ruot theo muc pin][so%]. Ve 4x roi thu nho."""
     ss = 4
     ink = ink or _theme_text_color()
     cell = int(cell_px or round(24 * scale)) * ss   # chieu cao hinh thiet bi
@@ -280,7 +283,7 @@ def render(segments, scale=1.0, ink=None, cell_px=None, shadow=False):
         kind, text, color, alpha = seg[:4]
         level = seg[4] if len(seg) > 4 else None
         l, t, r, b = probe.textbbox((0, 0), text, font=f)
-        gw = glyph_w.get(kind) or max(1, round(cell * _da_photo().width / _da_photo().height))
+        gw = glyph_w.get(kind) or max(1, round(cell * _photo(kind).width / _photo(kind).height))
         items.append((kind, text, color, alpha, level, gw, l, t, r - l, b - t))
         total += gw + gap + (r - l)
     total += seg_gap * (len(items) - 1)
