@@ -11,7 +11,7 @@ Widget nhỏ hiển thị pin chuột **Razer DeathAdder V3 Pro** (và tay cầm
 
 Không cần cài Python hay thư viện gì. Gỡ: chuột phải widget → bỏ tick **Khởi động cùng Windows** → **Thoát**, rồi xoá thư mục `%LOCALAPPDATA%\Programs\RazerBatteryTray` và `%APPDATA%\RazerBatteryTray`.
 
-Thiết bị hỗ trợ: Razer DeathAdder V3 Pro (dongle hoặc dây), chuột Logitech có pin (HID++ 2.0), tay cầm Nintendo Switch Pro Controller. Chỉ chạy trên Windows 10/11 64-bit.
+Thiết bị hỗ trợ: Razer DeathAdder V3 Pro (dongle hoặc dây), chuột Logitech có pin (HID++ 2.0), tay cầm Nintendo Switch Pro Controller. Widget chỉ hiện chuột đang đọc được pin (chuột tắt/ngủ quá 10 phút thì ẩn); không thấy chuột nào thì hiện một ô `--`. Chỉ chạy trên Windows 10/11 64-bit.
 
 ## Tính năng
 
@@ -29,7 +29,8 @@ Thiết bị hỗ trợ: Razer DeathAdder V3 Pro (dongle hoặc dây), chuột L
 - Tự nhận ra thanh trên cùng của Seelen UI (cửa sổ `Tauri Window` tên `Fancy Toolbar`) hoặc Azr (`AzrMenuBar`) và nằm trên đó; không có thanh nào thì quay về taskbar Windows. Thêm thanh khác: sửa `TOP_BARS` trong `taskbar_widget.py`.
 - Trên thanh trên cùng: giữ chuột trái kéo ngang để đổi chỗ; mỗi thanh nhớ vị trí riêng ở `%APPDATA%\RazerBatteryTray\{seelen,azr}_offset.txt`.
 - Màu chữ: Seelen theo màu ứng dụng của Windows (`AppsUseLightTheme`), taskbar theo màu hệ thống (`SystemUsesLightTheme`), Azr luôn chữ trắng có bóng.
-- Chuột trái: đọc pin ngay. Chuột phải: menu (trạng thái, Bật cùng Windows, Thoát).
+- Chuột trái: đọc pin ngay. Chuột phải: menu (trạng thái các thiết bị đang có, Cập nhật ngay, Xuất chẩn đoán chuột Logitech, Khởi động cùng Windows, Thoát).
+- **Xuất chẩn đoán chuột Logitech**: ghi `logi-diag.txt` ra Desktop (mọi lệnh HID++ gửi/nhận, chỉ lệnh đọc) rồi mở bằng Notepad, để gửi khi % pin Logitech hiện sai. Cũng chạy được bằng `RazerBatteryTray.exe --diag`.
 
 ## Chạy từ mã nguồn
 
@@ -37,12 +38,13 @@ Thiết bị hỗ trợ: Razer DeathAdder V3 Pro (dongle hoặc dây), chuột L
 pip install -r requirements.txt
 python razer_battery_tray.py          # chạy widget
 python razer_battery_tray.py --once   # in pin Razer (phần trăm, đang sạc, pid) và chuột Logitech rồi thoát
+python logi_diag.py                   # chẩn đoán Logitech, in ra màn hình + lưu logi-diag.txt
 ```
 
 ## Đóng gói thành .exe
 
 ```bash
-pyinstaller --onefile --noconsole --name RazerBatteryTray --icon app.ico --version-file version_info.txt --hidden-import pystray._win32 --hidden-import da_v3_asset --hidden-import g703_asset --hidden-import logitech_hidpp razer_battery_tray.py
+pyinstaller --onefile --noconsole --name RazerBatteryTray --icon app.ico --version-file version_info.txt --hidden-import pystray._win32 --hidden-import da_v3_asset --hidden-import g703_asset --hidden-import logitech_hidpp --hidden-import logi_diag razer_battery_tray.py
 ```
 
 File ra ở `dist/RazerBatteryTray.exe`. Bản đang dùng được cài ở `%LOCALAPPDATA%\Programs\RazerBatteryTray\` và bật cùng Windows qua `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
@@ -54,6 +56,7 @@ File ra ở `dist/RazerBatteryTray.exe`. Bản đang dùng được cài ở `%L
 | `razer_battery_tray.py` | Đọc pin (Razer HID, Pro Controller), phát hiện bàn phím, vòng lặp chính, menu, tự khởi động |
 | `taskbar_widget.py` | Cửa sổ layered Win32 vẽ widget, định vị theo taskbar / thanh Seelen UI / thanh Azr, kéo thả, menu chuột phải |
 | `logitech_hidpp.py` | Đọc pin chuột Logitech qua HID++ 2.0 (`python logitech_hidpp.py` in danh sách chuột tìm thấy) |
+| `logi_diag.py` | Chẩn đoán Logitech (ghi từng lệnh HID++ và kết quả), dùng cho menu "Xuất chẩn đoán" và `--diag` |
 | `da_v3_asset.py` | Ảnh DA V3 Pro đã tách nền (PNG base64) |
 | `g703_asset.py` | Ảnh Logitech G703 LIGHTSPEED nền trong suốt (PNG base64) |
 | `app.ico` | Icon của file .exe |

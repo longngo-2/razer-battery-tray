@@ -16,11 +16,12 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
+import logi_diag
 from logitech_hidpp import read_logitech_mice
 from taskbar_widget import TaskbarWidget
 
 APP_NAME = "RazerBatteryTray"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 APP_TITLE = "Pin chuột"
 INSTALL_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Programs", APP_NAME)
 DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
@@ -32,7 +33,7 @@ TRANSACTION_ID = 0x1F
 
 POLL_SECONDS = 60
 LOW_THRESHOLDS = (20, 10)  # canh bao khi pin xuong duoi cac muc nay
-LOGI_KEEP_SECONDS = 600    # chuot Logitech dang ngu: giu so cu (mo) toi da 10 phut roi an
+MOUSE_KEEP_SECONDS = 600   # chuot dang ngu / mat ket noi: giu so cu (mo) toi da 10 phut roi an
 
 # Chuot Logitech co anh that: chuoi nhan dien trong ten chuot bao ve (viet hoa) -> kind cua widget.
 # Dong khong co trong bang dung hinh ve chung 'lmouse'.
@@ -327,7 +328,7 @@ class App:
         self.last_ok = None  # thoi diem doc thanh cong gan nhat
         self.logi = {}          # key -> {'name','pct','charging','approx','seen'}
         self.logi_warned = {}   # key -> set nguong da canh bao
-        self.razer_present = False
+        self.pending_diag = False
         self.stale = False
         self.warned = set()
         self.wake = threading.Event()
@@ -338,17 +339,20 @@ class App:
         self.icon = pystray.Icon(APP_NAME, make_icon(None, False), APP_TITLE)
 
     # ---- menu chuot phai tren widget
-    CMD_REFRESH, CMD_AUTOSTART, CMD_QUIT = 1, 2, 3
+    CMD_REFRESH, CMD_AUTOSTART, CMD_QUIT, CMD_DIAG = 1, 2, 3, 4
 
     def menu_items(self):
         from taskbar_widget import MF_GRAYED, MF_CHECKED, MF_SEPARATOR
+        mice = ([self.status_text()] if self.razer_visible() else []) + self.logi_texts()
+        if not mice:
+            mice = ["Không tìm thấy chuột (Razer DA V3 Pro / Logitech) - chuột đang tắt hoặc ngủ?"]
         return [
-            (10, self.status_text(), MF_GRAYED),
-            *[(20 + i, t, MF_GRAYED) for i, t in enumerate(self.logi_texts())],
-            (12, self.pad_text(), MF_GRAYED),
+            *[(20 + i, t, MF_GRAYED) for i, t in enumerate(mice)],
+            *([(12, self.pad_text(), MF_GRAYED)] if self.pad else []),
             *([(11, self.keyboard_text(), MF_GRAYED)] if self.keyboard else []),
             (0, None, MF_SEPARATOR),
             (self.CMD_REFRESH, "Cập nhật ngay", 0),
+            (self.CMD_DIAG, "Xuất chẩn đoán chuột Logitech...", 0),
             (self.CMD_AUTOSTART, "Khởi động cùng Windows", MF_CHECKED if autostart_enabled() else 0),
             (0, None, MF_SEPARATOR),
             (13, f"{APP_TITLE} {APP_VERSION}", MF_GRAYED),
@@ -360,8 +364,17 @@ class App:
             self.wake.set()
         elif cmd == self.CMD_AUTOSTART:
             set_autostart(not autostart_enabled())
+        elif cmd == self.CMD_DIAG:
+            self.pending_diag = True  # chay trong vong lap chinh, khong de 2 luong cung mo HID
+            self.wake.set()
         elif cmd == self.CMD_QUIT:
             self.quit()
+
+    def razer_visible(self):
+        """Chi hien Razer khi doc duoc pin trong MOUSE_KEEP_SECONDS gan day (dongle cam ma chuot
+        tat / dang dung chuot khac thi an)."""
+        return self.level is not None and self.last_ok is not None and \
+            time.time() - self.last_ok <= MOUSE_KEEP_SECONDS
 
     def status_text(self):
         if self.level is None:
@@ -441,10 +454,6 @@ class App:
             self.stale = False
         else:
             self.stale = self.level is not None
-        try:
-            self.razer_present = bool(result) or bool(_candidate_paths())
-        except Exception:
-            self.razer_present = bool(result)
 
         self.refresh_logitech()
 
@@ -459,8 +468,7 @@ class App:
             self.pad = None
 
         segments = []
-        # Razer: hien khi co dongle/chuot Razer, hoac khi chua co chuot nao (o trong '--')
-        if self.razer_present or self.level is not None or not self.logi:
+        if self.razer_visible():  # chi hien chuot dang nhan duoc
             segments.append((
                 "mouse",
                 "--" if self.level is None else f"{self.level}%",
@@ -487,6 +495,8 @@ class App:
                 255,
                 p,
             ))
+        if not segments:  # khong co thiet bi nao: van giu 1 o '--' de con cho bam chuot phai
+            segments.append(("lmouse", "--", display_color(None, False), 255, None))
         self.widget.update(segments)
         self.check_pad_low()
         if result:
@@ -504,7 +514,7 @@ class App:
             if m["pct"] is None and old and old["pct"] is not None:
                 m = dict(m, pct=old["pct"], charging=old["charging"], approx=old["approx"])
             self.logi[m["key"]] = dict(m, seen=now)
-        for k in [k for k, m in self.logi.items() if now - m["seen"] > LOGI_KEEP_SECONDS]:
+        for k in [k for k, m in self.logi.items() if now - m["seen"] > MOUSE_KEEP_SECONDS]:
             del self.logi[k]
 
     def check_logi_low(self):
@@ -546,6 +556,15 @@ class App:
         # pin tang lai (vua sac xong) thi cho phep canh bao lai
         self.warned = {t for t in self.warned if self.level <= t + 5}
 
+    def run_diag(self):
+        """Ghi chan doan chuot Logitech ra Desktop\\logi-diag.txt roi mo bang Notepad."""
+        try:
+            path = logi_diag.run(logi_diag.default_output_path(), APP_VERSION)
+            self.notify(f"Đã lưu chẩn đoán: {path}")
+            os.startfile(path)
+        except Exception as e:
+            self.notify(f"Không ghi được chẩn đoán: {e}")
+
     def first_run_hint(self):
         """Lan chay dau: bao widget o dau va cach bat tu khoi dong (chi 1 lan)."""
         flag = os.path.join(DATA_DIR, "first_run_done")
@@ -564,6 +583,9 @@ class App:
         self.icon.run_detached(setup=lambda icon: None)  # icon khay giu o trang thai an
         first = True
         while not self.stop.is_set():
+            if self.pending_diag:
+                self.pending_diag = False
+                self.run_diag()
             self.refresh()
             if first:
                 first = False
@@ -580,6 +602,13 @@ def _single_instance():
 if __name__ == "__main__":
     if "--version" in sys.argv:
         print(APP_NAME, APP_VERSION)
+        sys.exit(0)
+    if "--diag" in sys.argv:  # chan doan Logitech, khong can mo widget
+        out = logi_diag.run(logi_diag.default_output_path(), APP_VERSION)
+        try:
+            os.startfile(out)
+        except OSError:
+            pass
         sys.exit(0)
     if "--once" in sys.argv:
         print("razer:", read_battery())
