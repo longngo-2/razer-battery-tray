@@ -181,6 +181,7 @@ def _fill_level(img, shape_box, radius, level, color, alpha):
 
 
 PAD_W = 1.20     # chieu rong tay cam / chieu cao o
+LMOUSE_W = 0.70  # chieu rong chuot Logitech (hinh ve chung) / chieu cao
 
 
 _DA_PHOTO = None
@@ -225,6 +226,16 @@ def _draw_glyph(img, d, kind, x0, y0, cell, ink, color, alpha, level):
             bx, by = x0 + int(w * ox), top + h // 2 + int(h * oy)
             d.ellipse((bx - rr, by - rr, bx + rr, by + rr), fill=ink_a)
         return w
+    if kind == "lmouse":  # chuot Logitech: hinh chuot chung (vien + ruot theo % pin + con lan)
+        w = int(cell * LMOUSE_W)
+        r = int(w * 0.46)
+        _fill_level(img, (x0 + inset, y0 + inset, x0 + w - inset, y0 + cell - inset),
+                    max(1, r - inset), level, color, alpha)
+        d.rounded_rectangle((x0, y0, x0 + w, y0 + cell), radius=r, outline=ink_a, width=stroke)
+        cx = x0 + w // 2
+        d.line((cx, y0 + stroke // 2, cx, y0 + int(cell * 0.32)), fill=ink_a,
+               width=max(2, round(stroke * 0.65)))
+        return w
     # mac dinh: anh that DeathAdder V3 Pro (dau o tren)
     src = _da_photo()
     w = max(1, round(cell * src.width / src.height))
@@ -255,7 +266,7 @@ def _draw_glyph(img, d, kind, x0, y0, cell, ink, color, alpha, level):
 
 def render(segments, scale=1.0, ink=None, cell_px=None, shadow=False):
     """Ve widget thanh anh RGBA nen trong suot. segments = [(kind, text, color, alpha[, level]), ...]
-    kind: 'mouse' | 'pad'. Moi segment = [hinh thiet bi co ruot theo muc pin][so%]. Ve 4x roi thu nho."""
+    kind: 'mouse' (anh DA V3 Pro) | 'lmouse' (chuot Logitech) | 'pad'. Moi segment = [hinh thiet bi co ruot theo muc pin][so%]. Ve 4x roi thu nho."""
     ss = 4
     ink = ink or _theme_text_color()
     cell = int(cell_px or round(24 * scale)) * ss   # chieu cao hinh thiet bi
@@ -263,7 +274,7 @@ def render(segments, scale=1.0, ink=None, cell_px=None, shadow=False):
     seg_gap = int(cell * 0.6)
     f = _font(int(cell * 0.68))                 # chu so cao ~ nua hinh chuot, nhu anh mau
     probe = ImageDraw.Draw(Image.new("RGBA", (4, 4)))
-    glyph_w = {"pad": int(cell * PAD_W)}
+    glyph_w = {"pad": int(cell * PAD_W), "lmouse": int(cell * LMOUSE_W)}
     items, total = [], 0
     for seg in segments:
         kind, text, color, alpha = seg[:4]

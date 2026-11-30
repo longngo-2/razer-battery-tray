@@ -6,6 +6,11 @@ Widget nhỏ hiển thị pin chuột **Razer DeathAdder V3 Pro** (và tay cầm
 
 - Đọc pin chuột trực tiếp qua giao thức HID của Razer (dongle HyperSpeed `1532:00B7` hoặc cắm dây `1532:00B6`), mỗi 60 giây.
 - Icon là ảnh thật DA V3 Pro, phần dưới tô màu theo % pin: xanh lá > 50%, vàng 21–50%, đỏ ≤ 20%, xanh dương khi đang sạc.
+- Chuột Logitech (qua receiver Unifying / Bolt / Lightspeed, cắm dây hoặc Bluetooth) đọc qua HID++ 2.0, mỗi chuột một ô với hình chuột chung:
+  - feature `0x1004 UNIFIED_BATTERY` hoặc `0x1000 BATTERY_STATUS`: % do chuột báo;
+  - feature `0x1001 BATTERY_VOLTAGE` (nhiều chuột gaming Lightspeed): quy điện áp ra % theo đường xả Li-ion, menu ghi "(ước lượng)".
+  - Chuột đang ngủ giữ số cũ (mờ) tối đa 10 phút. Bàn phím/tai nghe Logitech được bỏ qua.
+  - Chỉ gửi lệnh đọc; dùng song song được với G HUB / Logi Options+.
 - Tay cầm Pro Controller: pin chỉ có 4 mức nên % là ước lượng (0/25/50/75/100).
 - Phát hiện bàn phím ZUOYA GMK87-L (chưa đọc được pin — giao thức riêng).
 - Báo khi pin chuột xuống 20% và 10%, tay cầm xuống mức thấp.
@@ -20,13 +25,13 @@ Widget nhỏ hiển thị pin chuột **Razer DeathAdder V3 Pro** (và tay cầm
 ```bash
 pip install -r requirements.txt
 python razer_battery_tray.py          # chạy widget
-python razer_battery_tray.py --once   # in (phần trăm, đang sạc, pid) rồi thoát
+python razer_battery_tray.py --once   # in pin Razer (phần trăm, đang sạc, pid) và chuột Logitech rồi thoát
 ```
 
 ## Đóng gói thành .exe
 
 ```bash
-pyinstaller --onefile --noconsole --name RazerBatteryTray --icon app.ico --hidden-import pystray._win32 --hidden-import da_v3_asset razer_battery_tray.py
+pyinstaller --onefile --noconsole --name RazerBatteryTray --icon app.ico --hidden-import pystray._win32 --hidden-import da_v3_asset --hidden-import logitech_hidpp razer_battery_tray.py
 ```
 
 File ra ở `dist/RazerBatteryTray.exe`. Bản đang dùng được cài ở `%LOCALAPPDATA%\Programs\RazerBatteryTray\` và bật cùng Windows qua `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
@@ -37,6 +42,7 @@ File ra ở `dist/RazerBatteryTray.exe`. Bản đang dùng được cài ở `%L
 | --- | --- |
 | `razer_battery_tray.py` | Đọc pin (Razer HID, Pro Controller), phát hiện bàn phím, vòng lặp chính, menu, tự khởi động |
 | `taskbar_widget.py` | Cửa sổ layered Win32 vẽ widget, định vị theo taskbar / thanh Seelen UI / thanh Azr, kéo thả, menu chuột phải |
+| `logitech_hidpp.py` | Đọc pin chuột Logitech qua HID++ 2.0 (`python logitech_hidpp.py` in danh sách chuột tìm thấy) |
 | `da_v3_asset.py` | Ảnh DA V3 Pro đã tách nền (PNG base64) |
 | `app.ico` | Icon của file .exe |
 

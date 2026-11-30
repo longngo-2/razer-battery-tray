@@ -1,4 +1,4 @@
-"""Razer DeathAdder V3 Pro - hien % pin tren khay he thong (system tray) Windows.
+"""Razer DeathAdder V3 Pro (+ chuot Logitech, tay cam Pro Controller) - hien % pin tren taskbar Windows.
 
 Doc pin bang lenh HID cua Razer (giao thuc do openrazer giai ma):
   goi feature report 90 byte, class 0x07, id 0x80 = muc pin (0-255), id 0x84 = dang sac.
@@ -15,6 +15,7 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
+from logitech_hidpp import read_logitech_mice
 from taskbar_widget import TaskbarWidget
 
 APP_NAME = "RazerBatteryTray"
@@ -26,6 +27,7 @@ TRANSACTION_ID = 0x1F
 
 POLL_SECONDS = 60
 LOW_THRESHOLDS = (20, 10)  # canh bao khi pin xuong duoi cac muc nay
+LOGI_KEEP_SECONDS = 600    # chuot Logitech dang ngu: giu so cu (mo) toi da 10 phut roi an
 
 STATUS_SUCCESS = 0x02
 STATUS_BUSY = 0x01
@@ -291,6 +293,9 @@ class App:
         self.pad = None  # None = khong co tay cam
         self.pad_warned = False
         self.last_ok = None  # thoi diem doc thanh cong gan nhat
+        self.logi = {}          # key -> {'name','pct','charging','approx','seen'}
+        self.logi_warned = {}   # key -> set nguong da canh bao
+        self.razer_present = False
         self.stale = False
         self.warned = set()
         self.wake = threading.Event()
@@ -307,6 +312,7 @@ class App:
         from taskbar_widget import MF_GRAYED, MF_CHECKED, MF_SEPARATOR
         return [
             (10, self.status_text(), MF_GRAYED),
+            *[(20 + i, t, MF_GRAYED) for i, t in enumerate(self.logi_texts())],
             (12, self.pad_text(), MF_GRAYED),
             (11, self.keyboard_text(), MF_GRAYED),
             (0, None, MF_SEPARATOR),
@@ -326,13 +332,30 @@ class App:
 
     def status_text(self):
         if self.level is None:
-            return "Chuột: không tìm thấy (dongle/chuột đang ngủ?)"
-        s = f"Chuột: {self.level}%"
+            return "Razer DA V3 Pro: không tìm thấy (dongle/chuột đang ngủ?)"
+        s = f"Razer DA V3 Pro: {self.level}%"
         if self.charging:
             s += " - đang sạc"
         if self.stale:
             s += f" (lần cuối {time.strftime('%H:%M', time.localtime(self.last_ok))})"
         return s
+
+    def logi_texts(self):
+        out = []
+        for m in self.logi.values():
+            s = f"Logitech {m['name']}" if not m["name"].lower().startswith("logi") else m["name"]
+            if m["pct"] is None:
+                s += ": chưa đọc được pin"
+            else:
+                s += f": {m['pct']}%"
+                if m["approx"]:
+                    s += " (ước lượng)"
+                if m["charging"]:
+                    s += " - đang sạc"
+            if time.time() - m["seen"] > POLL_SECONDS * 1.5:
+                s += f" (lần cuối {time.strftime('%H:%M', time.localtime(m['seen']))})"
+            out.append(s)
+        return out
 
     def pad_text(self):
         if not self.pad:
@@ -385,6 +408,12 @@ class App:
             self.stale = False
         else:
             self.stale = self.level is not None
+        try:
+            self.razer_present = bool(result) or bool(_candidate_paths())
+        except Exception:
+            self.razer_present = bool(result)
+
+        self.refresh_logitech()
 
         try:
             self.keyboard = detect_keyboard()
@@ -396,13 +425,26 @@ class App:
         except Exception:
             self.pad = None
 
-        segments = [(
-            "mouse",
-            "--" if self.level is None else f"{self.level}%",
-            display_color(self.level, self.charging),
-            150 if self.stale else 255,
-            self.level,
-        )]
+        segments = []
+        # Razer: hien khi co dongle/chuot Razer, hoac khi chua co chuot nao (o trong '--')
+        if self.razer_present or self.level is not None or not self.logi:
+            segments.append((
+                "mouse",
+                "--" if self.level is None else f"{self.level}%",
+                display_color(self.level, self.charging),
+                150 if self.stale else 255,
+                self.level,
+            ))
+        now = time.time()
+        for m in self.logi.values():
+            p = m["pct"]
+            segments.append((
+                "lmouse",
+                "--" if p is None else f"{p}%",
+                display_color(p, m["charging"]),
+                150 if now - m["seen"] > POLL_SECONDS * 1.5 else 255,
+                p,
+            ))
         if self.pad:  # chi hien khi tay cam dang ket noi
             p = self.pad["pct"]
             segments.append((
@@ -416,6 +458,38 @@ class App:
         self.check_pad_low()
         if result:
             self.check_low()
+        self.check_logi_low()
+
+    def refresh_logitech(self):
+        try:
+            mice = read_logitech_mice()
+        except Exception:
+            mice = []
+        now = time.time()
+        for m in mice:
+            old = self.logi.get(m["key"])
+            if m["pct"] is None and old and old["pct"] is not None:
+                m = dict(m, pct=old["pct"], charging=old["charging"], approx=old["approx"])
+            self.logi[m["key"]] = dict(m, seen=now)
+        for k in [k for k, m in self.logi.items() if now - m["seen"] > LOGI_KEEP_SECONDS]:
+            del self.logi[k]
+
+    def check_logi_low(self):
+        now = time.time()
+        for k, m in self.logi.items():
+            p = m["pct"]
+            if p is None or now - m["seen"] > POLL_SECONDS * 1.5:
+                continue
+            warned = self.logi_warned.setdefault(k, set())
+            if m["charging"]:
+                warned.clear()
+                continue
+            for th in LOW_THRESHOLDS:
+                if p <= th and th not in warned:
+                    warned.update(t for t in LOW_THRESHOLDS if t >= th)
+                    self.notify(f"Pin chuột {m['name']} còn {'~' if m['approx'] else ''}{p}%. Cắm sạc nhé!")
+                    break
+            self.logi_warned[k] = {t for t in warned if p <= t + 5}
 
     def check_pad_low(self):
         p = self.pad
@@ -455,7 +529,8 @@ def _single_instance():
 
 if __name__ == "__main__":
     if "--once" in sys.argv:
-        print(read_battery())
+        print("razer:", read_battery())
+        print("logitech:", read_logitech_mice())
         sys.exit(0)
     if not _single_instance():
         sys.exit(0)
