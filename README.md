@@ -1,6 +1,6 @@
 # Razer Battery Tray
 
-Widget nhỏ hiển thị pin chuột **Razer DeathAdder V3 Pro** (và tay cầm **Nintendo Switch Pro Controller** nếu đang kết nối) ngay trên taskbar Windows 11, hoặc trên thanh menu của [Azr](https://github.com/Ericismee/Azr) khi Azr thay taskbar.
+Widget nhỏ hiển thị pin chuột **Razer DeathAdder V3 Pro** (và tay cầm **Nintendo Switch Pro Controller** nếu đang kết nối) ngay trên taskbar Windows 11, hoặc trên thanh trên cùng của [Seelen UI](https://github.com/eythaann/Seelen-UI) / [Azr](https://github.com/Ericismee/Azr) khi chúng thay taskbar.
 
 ## Tính năng
 
@@ -10,7 +10,9 @@ Widget nhỏ hiển thị pin chuột **Razer DeathAdder V3 Pro** (và tay cầm
 - Phát hiện bàn phím ZUOYA GMK87-L (chưa đọc được pin — giao thức riêng).
 - Báo khi pin chuột xuống 20% và 10%, tay cầm xuống mức thấp.
 - Tự ẩn khi có app/game toàn màn hình.
-- Tự nhận ra thanh menu Azr (`AzrMenuBar`) và nằm trên đó; giữ chuột trái kéo ngang để đổi chỗ (vị trí lưu ở `%APPDATA%\RazerBatteryTray\azr_offset.txt`).
+- Tự nhận ra thanh trên cùng của Seelen UI (cửa sổ `Tauri Window` tên `Fancy Toolbar`) hoặc Azr (`AzrMenuBar`) và nằm trên đó; không có thanh nào thì quay về taskbar Windows. Thêm thanh khác: sửa `TOP_BARS` trong `taskbar_widget.py`.
+- Trên thanh trên cùng: giữ chuột trái kéo ngang để đổi chỗ; mỗi thanh nhớ vị trí riêng ở `%APPDATA%\RazerBatteryTray\{seelen,azr}_offset.txt`.
+- Màu chữ: Seelen theo màu ứng dụng của Windows (`AppsUseLightTheme`), taskbar theo màu hệ thống (`SystemUsesLightTheme`), Azr luôn chữ trắng có bóng.
 - Chuột trái: đọc pin ngay. Chuột phải: menu (trạng thái, Bật cùng Windows, Thoát).
 
 ## Chạy từ mã nguồn
@@ -34,7 +36,7 @@ File ra ở `dist/RazerBatteryTray.exe`. Bản đang dùng được cài ở `%L
 | File | Nội dung |
 | --- | --- |
 | `razer_battery_tray.py` | Đọc pin (Razer HID, Pro Controller), phát hiện bàn phím, vòng lặp chính, menu, tự khởi động |
-| `taskbar_widget.py` | Cửa sổ layered Win32 vẽ widget, định vị theo taskbar / thanh Azr, kéo thả, menu chuột phải |
+| `taskbar_widget.py` | Cửa sổ layered Win32 vẽ widget, định vị theo taskbar / thanh Seelen UI / thanh Azr, kéo thả, menu chuột phải |
 | `da_v3_asset.py` | Ảnh DA V3 Pro đã tách nền (PNG base64) |
 | `app.ico` | Icon của file .exe |
 

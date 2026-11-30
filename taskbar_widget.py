@@ -149,13 +149,14 @@ def _dpi_scale():
         return 1.0
 
 
-def _theme_text_color():
-    """Mau chu/vien theo giao dien taskbar: sang -> chu toi, toi -> chu trang."""
+def _theme_text_color(value="SystemUsesLightTheme"):
+    """Mau chu/vien theo giao dien: sang -> chu toi, toi -> chu trang.
+    'SystemUsesLightTheme' = mau taskbar Windows; 'AppsUseLightTheme' = mau ung dung (Seelen UI theo cai nay)."""
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
-            light = winreg.QueryValueEx(k, "SystemUsesLightTheme")[0]
+            light = winreg.QueryValueEx(k, value)[0]
         return (45, 50, 50) if light else (240, 240, 240)
     except Exception:
         return (255, 255, 255)
@@ -293,23 +294,33 @@ def render(segments, scale=1.0, ink=None, cell_px=None, shadow=False):
     return out.resize((W // ss, H // ss), Image.LANCZOS)
 
 
-AZR_BAR_CLASS = "AzrMenuBar"
-AZR_DEFAULT_OFFSET = 280   # px (o 100% DPI) tu mep phai thanh menu Azr toi mep phai widget; keo ngang de chinh
-_AZR_OFFSET_FILE = os.path.join(os.environ.get("APPDATA", "."), "RazerBatteryTray", "azr_offset.txt")
+# Thanh tren cung cua cac app thay taskbar. Widget nam tren thanh, can phai, cach mep phai
+# `offset` px (o 100% DPI); giu chuot trai keo ngang de chinh, vi tri luu rieng cho tung thanh.
+#   ink: mau chu co dinh, hoac ten gia tri registry sang/toi de lay mau theo; shadow -> bong mo.
+TOP_BARS = {
+    "azr": {"cls": "AzrMenuBar", "title": None, "ink": (255, 255, 255), "shadow": True},
+    "seelen": {"cls": "Tauri Window", "title": "Fancy Toolbar", "ink": "AppsUseLightTheme", "shadow": False},
+}
+BAR_DEFAULT_OFFSET = 280
+_DATA_DIR = os.path.join(os.environ.get("APPDATA", "."), "RazerBatteryTray")
 
 
-def _load_azr_offset():
+def _offset_file(bar):
+    return os.path.join(_DATA_DIR, f"{bar}_offset.txt")
+
+
+def _load_offset(bar):
     try:
-        with open(_AZR_OFFSET_FILE, encoding="utf-8") as fh:
+        with open(_offset_file(bar), encoding="utf-8") as fh:
             return int(fh.read().strip())
     except Exception:
         return None
 
 
-def _save_azr_offset(v):
+def _save_offset(bar, v):
     try:
-        os.makedirs(os.path.dirname(_AZR_OFFSET_FILE), exist_ok=True)
-        with open(_AZR_OFFSET_FILE, "w", encoding="utf-8") as fh:
+        os.makedirs(_DATA_DIR, exist_ok=True)
+        with open(_offset_file(bar), "w", encoding="utf-8") as fh:
             fh.write(str(int(v)))
     except Exception:
         pass
@@ -329,8 +340,8 @@ class TaskbarWidget:
         self._seen = {}  # dem so message nhan duoc (debug)
         self._wndproc = WNDPROC(self._proc)
         self._scale = 1.0
-        self._mode = None          # 'azr' (thanh menu Azr) | 'taskbar' | 'float'
-        self._azr_off = _load_azr_offset()
+        self._mode = None          # ten thanh trong TOP_BARS ('azr', 'seelen') | 'taskbar' | 'float'
+        self._bar_off = {name: _load_offset(name) for name in TOP_BARS}
         self._drag = None          # [x_bat_dau, offset_bat_dau, dang_keo]
 
     # ---- public (goi tu thread khac)
@@ -369,10 +380,10 @@ class TaskbarWidget:
             self._place()
             return 0
         if msg == WM_LBUTTONDOWN:
-            if self._mode == "azr":
+            if self._mode in TOP_BARS:
                 pt = wintypes.POINT()
                 user32.GetCursorPos(ctypes.byref(pt))
-                self._drag = [pt.x, self._current_azr_offset(), False]
+                self._drag = [pt.x, self._current_bar_offset(), False]
                 user32.SetCapture(hwnd)
             return 0
         if msg == WM_MOUSEMOVE:
@@ -383,7 +394,7 @@ class TaskbarWidget:
                 if abs(dx) > 3:
                     self._drag[2] = True
                 if self._drag[2]:
-                    self._azr_off = max(0, self._drag[1] - dx)
+                    self._bar_off[self._mode] = max(0, self._drag[1] - dx)
                     self._place()
             return 0
         if msg == WM_LBUTTONUP:
@@ -392,8 +403,8 @@ class TaskbarWidget:
                 user32.ReleaseCapture()
                 dragged = self._drag[2]
                 self._drag = None
-                if dragged:
-                    _save_azr_offset(self._current_azr_offset())
+                if dragged and self._mode in TOP_BARS:
+                    _save_offset(self._mode, self._current_bar_offset())
             if not dragged and self._click_cb:
                 threading.Thread(target=self._click_cb, daemon=True).start()
             return 0
@@ -422,7 +433,7 @@ class TaskbarWidget:
         pt = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
         user32.SetForegroundWindow(hwnd)  # bat buoc de menu tu dong dong khi bam ra ngoai
-        align = TPM_TOPALIGN if self._mode == "azr" else TPM_BOTTOMALIGN  # thanh Azr o tren cung
+        align = TPM_TOPALIGN if self._mode in TOP_BARS else TPM_BOTTOMALIGN  # thanh o tren cung
         cmd = user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON | align | TPM_RETURNCMD,
                                     pt.x, pt.y, 0, hwnd, None)
         user32.PostMessageW(hwnd, 0, 0, 0)  # WM_NULL
@@ -462,10 +473,12 @@ class TaskbarWidget:
         with self._lock:
             segments = list(self._state)
         self._mode = self._detect_mode()
-        bar = self._azr_bar() if self._mode == "azr" else None
+        bar = self._bar_rect(self._mode) if self._mode in TOP_BARS else None
         if bar:
+            cfg = TOP_BARS[self._mode]
             bar_h = bar.bottom - bar.top
-            self._img = render(segments, ink=(255, 255, 255), cell_px=round(bar_h * 0.56), shadow=True)
+            ink = _theme_text_color(cfg["ink"]) if isinstance(cfg["ink"], str) else cfg["ink"]
+            self._img = render(segments, ink=ink, cell_px=round(bar_h * 0.56), shadow=cfg["shadow"])
         else:
             self._img = render(segments, self._scale)
         self._push()
@@ -515,29 +528,32 @@ class TaskbarWidget:
             return None
         return r
 
-    def _azr_bar(self):
-        return self._visible_rect(user32.FindWindowW(AZR_BAR_CLASS, None))
+    def _bar_rect(self, name):
+        cfg = TOP_BARS[name]
+        return self._visible_rect(user32.FindWindowW(cfg["cls"], cfg["title"]))
 
     def _detect_mode(self):
-        if self._azr_bar():
-            return "azr"
+        for name in TOP_BARS:
+            if self._bar_rect(name):
+                return name
         if self._visible_rect(user32.FindWindowW("Shell_TrayWnd", None)):
             return "taskbar"
         return "float"
 
-    def _current_azr_offset(self):
-        if self._azr_off is not None:
-            return self._azr_off
-        return round(AZR_DEFAULT_OFFSET * self._scale)
+    def _current_bar_offset(self):
+        off = self._bar_off.get(self._mode)
+        if off is not None:
+            return off
+        return round(BAR_DEFAULT_OFFSET * self._scale)
 
     def _target_rect(self, w, h):
-        if self._mode == "azr":
-            bar = self._azr_bar()
+        if self._mode in TOP_BARS:
+            bar = self._bar_rect(self._mode)
             if bar:
-                x = bar.right - self._current_azr_offset() - w
+                x = bar.right - self._current_bar_offset() - w
                 x = max(bar.left, min(x, bar.right - w))
                 return x, bar.top + ((bar.bottom - bar.top) - h) // 2
-        if self._mode == "float":  # khong co taskbar lan Azr: goc duoi ben phai man hinh
+        if self._mode == "float":  # khong co taskbar lan thanh tren: goc duoi ben phai man hinh
             sw, sh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
             m = int(16 * self._scale)
             return sw - w - m, sh - h - m
@@ -565,7 +581,9 @@ class TaskbarWidget:
             return False
         buf = ctypes.create_unicode_buffer(64)
         user32.GetClassNameW(fg, buf, 64)
-        if buf.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", AZR_BAR_CLASS):
+        # cua so nen/shell (ke ca cua so Tauri cua Seelen UI) khong tinh la app toan man hinh
+        if buf.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+                         "AzrMenuBar", "Tauri Window"):
             return False
         r = wintypes.RECT()
         user32.GetWindowRect(fg, ctypes.byref(r))
@@ -584,7 +602,7 @@ class TaskbarWidget:
             user32.ShowWindow(self._hwnd, SW_HIDE)
             return
         if not self._drag and self._detect_mode() != self._mode:
-            self._redraw()  # vua bat/tat Azr: ve lai cho hop voi thanh moi
+            self._redraw()  # vua doi Azr/Seelen/taskbar: ve lai cho hop voi thanh moi
             return
         w, h = self._img.size
         x, y = self._target_rect(w, h)
