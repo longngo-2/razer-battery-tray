@@ -6,6 +6,7 @@ Doc pin bang lenh HID cua Razer (giao thuc do openrazer giai ma):
 
 import ctypes
 import os
+import shutil
 import sys
 import threading
 import time
@@ -19,6 +20,10 @@ from logitech_hidpp import read_logitech_mice
 from taskbar_widget import TaskbarWidget
 
 APP_NAME = "RazerBatteryTray"
+APP_VERSION = "1.0.0"
+APP_TITLE = "Pin chuột"
+INSTALL_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Programs", APP_NAME)
+DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 RAZER_VID = 0x1532
 # DeathAdder V3 Pro: 0x00B6 cam day, 0x00B7 dongle HyperSpeed.
 # 0x00C2 / 0x00C3 la ban sau (theo openrazer) - thu them, khong khop thi bo qua.
@@ -256,9 +261,24 @@ def make_icon(level, charging, stale=False):
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
+def _installed_exe():
+    """Ban .exe dung de tu khoi dong. Neu dang chay tu cho khac (vd Downloads), chep vao
+    %LOCALAPPDATA%\\Programs\\RazerBatteryTray de xoa/di chuyen file tai ve khong lam hong tu khoi dong."""
+    src = os.path.abspath(sys.executable)
+    dst = os.path.join(INSTALL_DIR, APP_NAME + ".exe")
+    if os.path.normcase(src) == os.path.normcase(dst):
+        return dst
+    try:
+        os.makedirs(INSTALL_DIR, exist_ok=True)
+        shutil.copy2(src, dst)
+        return dst
+    except OSError:
+        return src  # khong chep duoc (vd ban cu dang chay tu do): dung luon file hien tai
+
+
 def _launch_command():
     if getattr(sys, "frozen", False):
-        return f'"{sys.executable}"'
+        return f'"{_installed_exe()}"'
     pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     return f'"{pyw}" "{os.path.abspath(__file__)}"'
 
@@ -303,7 +323,7 @@ class App:
         self.widget = TaskbarWidget(menu_cb=self.menu_items, command_cb=self.on_command,
                                     click_cb=self.wake.set)
         # Icon khay chi de phat thong bao (balloon) khi pin yeu; luon an, chi hien thoang qua luc bao.
-        self.icon = pystray.Icon(APP_NAME, make_icon(None, False), "Razer DeathAdder V3 Pro")
+        self.icon = pystray.Icon(APP_NAME, make_icon(None, False), APP_TITLE)
 
     # ---- menu chuot phai tren widget
     CMD_REFRESH, CMD_AUTOSTART, CMD_QUIT = 1, 2, 3
@@ -314,11 +334,12 @@ class App:
             (10, self.status_text(), MF_GRAYED),
             *[(20 + i, t, MF_GRAYED) for i, t in enumerate(self.logi_texts())],
             (12, self.pad_text(), MF_GRAYED),
-            (11, self.keyboard_text(), MF_GRAYED),
+            *([(11, self.keyboard_text(), MF_GRAYED)] if self.keyboard else []),
             (0, None, MF_SEPARATOR),
             (self.CMD_REFRESH, "Cập nhật ngay", 0),
             (self.CMD_AUTOSTART, "Khởi động cùng Windows", MF_CHECKED if autostart_enabled() else 0),
             (0, None, MF_SEPARATOR),
+            (13, f"{APP_TITLE} {APP_VERSION}", MF_GRAYED),
             (self.CMD_QUIT, "Thoát", 0),
         ]
 
@@ -390,7 +411,7 @@ class App:
         """Hien icon khay thoang qua de phat thong bao, roi an lai."""
         try:
             self.icon.visible = True
-            self.icon.notify(message, "Razer DeathAdder V3 Pro")
+            self.icon.notify(message, APP_TITLE)
             threading.Timer(12, lambda: setattr(self.icon, "visible", False)).start()
         except Exception:
             pass
@@ -513,11 +534,28 @@ class App:
         # pin tang lai (vua sac xong) thi cho phep canh bao lai
         self.warned = {t for t in self.warned if self.level <= t + 5}
 
+    def first_run_hint(self):
+        """Lan chay dau: bao widget o dau va cach bat tu khoi dong (chi 1 lan)."""
+        flag = os.path.join(DATA_DIR, "first_run_done")
+        if os.path.exists(flag) or autostart_enabled():
+            return
+        self.notify("Widget pin đã chạy trên thanh taskbar. Chuột phải vào widget để bật "
+                    "\"Khởi động cùng Windows\" hoặc thoát.")
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            open(flag, "w").close()
+        except OSError:
+            pass
+
     def run(self):
         self.widget.start()
         self.icon.run_detached(setup=lambda icon: None)  # icon khay giu o trang thai an
+        first = True
         while not self.stop.is_set():
             self.refresh()
+            if first:
+                first = False
+                self.first_run_hint()
             self.wake.wait(POLL_SECONDS)
             self.wake.clear()
 
@@ -528,6 +566,9 @@ def _single_instance():
 
 
 if __name__ == "__main__":
+    if "--version" in sys.argv:
+        print(APP_NAME, APP_VERSION)
+        sys.exit(0)
     if "--once" in sys.argv:
         print("razer:", read_battery())
         print("logitech:", read_logitech_mice())

@@ -2,6 +2,17 @@
 
 Widget nhỏ hiển thị pin chuột **Razer DeathAdder V3 Pro** (và tay cầm **Nintendo Switch Pro Controller** nếu đang kết nối) ngay trên taskbar Windows 11, hoặc trên thanh trên cùng của [Seelen UI](https://github.com/eythaann/Seelen-UI) / [Azr](https://github.com/Ericismee/Azr) khi chúng thay taskbar.
 
+## Tải về và dùng ngay
+
+1. Vào mục [**Releases**](../../releases/latest), tải `RazerBatteryTray.exe`.
+2. Mở file. Windows có thể hiện "Windows protected your PC" vì file chưa ký số: bấm **More info → Run anyway**.
+3. Widget hiện ngay trên taskbar (hoặc thanh trên cùng của Seelen UI / Azr). Lần đầu có thông báo hướng dẫn.
+4. Chuột phải vào widget → **Khởi động cùng Windows** để tự chạy mỗi lần bật máy. App tự chép mình vào `%LOCALAPPDATA%\Programs\RazerBatteryTray\`, nên sau đó xoá file vừa tải cũng không sao.
+
+Không cần cài Python hay thư viện gì. Gỡ: chuột phải widget → bỏ tick **Khởi động cùng Windows** → **Thoát**, rồi xoá thư mục `%LOCALAPPDATA%\Programs\RazerBatteryTray` và `%APPDATA%\RazerBatteryTray`.
+
+Thiết bị hỗ trợ: Razer DeathAdder V3 Pro (dongle hoặc dây), chuột Logitech có pin (HID++ 2.0), tay cầm Nintendo Switch Pro Controller. Chỉ chạy trên Windows 10/11 64-bit.
+
 ## Tính năng
 
 - Đọc pin chuột trực tiếp qua giao thức HID của Razer (dongle HyperSpeed `1532:00B7` hoặc cắm dây `1532:00B6`), mỗi 60 giây.
@@ -31,7 +42,7 @@ python razer_battery_tray.py --once   # in pin Razer (phần trăm, đang sạc,
 ## Đóng gói thành .exe
 
 ```bash
-pyinstaller --onefile --noconsole --name RazerBatteryTray --icon app.ico --hidden-import pystray._win32 --hidden-import da_v3_asset --hidden-import logitech_hidpp razer_battery_tray.py
+pyinstaller --onefile --noconsole --name RazerBatteryTray --icon app.ico --version-file version_info.txt --hidden-import pystray._win32 --hidden-import da_v3_asset --hidden-import logitech_hidpp razer_battery_tray.py
 ```
 
 File ra ở `dist/RazerBatteryTray.exe`. Bản đang dùng được cài ở `%LOCALAPPDATA%\Programs\RazerBatteryTray\` và bật cùng Windows qua `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
